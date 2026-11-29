@@ -3,6 +3,8 @@
 // Features: debugger detection, suspicious process scan, basic self-integrity (CRC32)
 
 #include <windows.h>
+#include <intrin.h>
+#include <cstdint>
 #include <tlhelp32.h>
 #include <iostream>
 #include <fstream>
@@ -63,13 +65,13 @@ static bool checkDebugger() {
 #ifdef _M_IX86
     // 32-bit: fs:[30h] -> PEB, offset 2 = BeingDebugged (BYTE)
     __try {
-        BYTE* peb = *(BYTE**)_readfsdword(0x30);
+        BYTE* peb = reinterpret_cast<BYTE*>(__readfsdword(0x30));
         if (peb && peb[2]) return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 #elif defined(_M_X64)
     // 64-bit: gs:[60h] -> PEB
     __try {
-        BYTE* peb = *(BYTE**)_readgsqword(0x60);
+        BYTE* peb = reinterpret_cast<BYTE*>(__readgsqword(0x60));
         if (peb && peb[2]) return true;
     } __except (EXCEPTION_EXECUTE_HANDLER) {}
 #endif
@@ -134,7 +136,7 @@ int main() {
     if (JAVELIN_EXPECTED_CRC32 != 0u) {
         if (!checkSelfIntegrity(JAVELIN_EXPECTED_CRC32)) {
             std::cerr << kTag << "Integrity check failed (CRC mismatch). Exiting.\n";
-            return 0xCRC; // custom code (note: non-standard, may be truncated)
+            return 3; // custom code (note: non-standard, may be truncated)
         }
     }
 
