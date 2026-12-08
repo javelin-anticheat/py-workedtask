@@ -9,6 +9,7 @@
 #include <vector>
 #include <string>
 #include <algorithm>
+#include <unittest/unittest.h>
 
 static const char* kTag = "[Javelin AntiCheat] ";
 
