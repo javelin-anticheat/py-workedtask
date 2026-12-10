@@ -1,0 +1,12 @@
+# Build artifacts
+build/
+*.exe
+*.obj
+*.o
+
+# Python
+__pycache__/
+*.pyc
+
+# Generated integrity constants (per-machine baselines)
+javelin_integrity.h
