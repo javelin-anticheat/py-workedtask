@@ -10,7 +10,7 @@ import sys
 from pathlib import Path
 
 EXIT_INTEGRITY_FAILURE = 3
-ENV_EXPECTED_SHA256 = "JAVELIN_EXPECTEQSHA256"
+ENV_EXPECTED_SHA256 = "JAVELIN_EXPECTED_SHA256"
 
 
 def sha256_file(path: Path) -> str:
