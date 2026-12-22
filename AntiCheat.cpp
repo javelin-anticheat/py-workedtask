@@ -1,14 +1,19 @@
 // AntiCheat.cpp
 // Javelin Project - Minimal Anti-Cheat guards
-// Features: debugger detection, suspicious process scan, basic self-integrity (CRC32)
+// Features: debugger detection, suspicious process scan, optional self-integrity
 
 #include <windows.h>
+#include <bcrypt.h>
 #include <tlhelp32.h>
 #include <iostream>
 #include <fstream>
 #include <vector>
 #include <string>
 #include <algorithm>
+#include <cctype>
+#include <cstdint>
+
+#pragma comment(lib, "bcrypt.lib")
 
 static const char* kTag = "[Javelin AntiCheat] ";
 
@@ -26,7 +31,9 @@ static std::vector<std::string> kSuspiciousProcesses = {
 
 // --- Utils ---
 static std::string toLower(std::string s) {
-    std::transform(s.begin(), s.end(), s.begin(), ::tolower);
+    std::transform(s.begin(), s.end(), s.begin(), [](unsigned char c) {
+        return static_cast<char>(std::tolower(c));
+    });
     return s;
 }
 
@@ -53,6 +60,45 @@ static bool readFile(const std::wstring& path, std::vector<uint8_t>& out) {
     out.resize(static_cast<size_t>(size));
     if (!f.read(reinterpret_cast<char*>(out.data()), size)) return false;
     return true;
+}
+
+static bool sha256(const std::vector<uint8_t>& data, std::vector<uint8_t>& digest) {
+    BCRYPT_ALG_HANDLE algorithm = nullptr;
+    BCRYPT_HASH_HANDLE hash = nullptr;
+    DWORD objectLength = 0, resultLength = 0, hashLength = 0;
+    std::vector<unsigned char> object;
+    bool ok = false;
+
+    if (BCryptOpenAlgorithmProvider(&algorithm, BCRYPT_SHA256_ALGORITHM, nullptr, 0) != 0 ||
+        BCryptGetProperty(algorithm, BCRYPT_OBJECT_LENGTH,
+            reinterpret_cast<PUCHAR>(&objectLength), sizeof(objectLength), &resultLength, 0) != 0 ||
+        BCryptGetProperty(algorithm, BCRYPT_HASH_LENGTH,
+            reinterpret_cast<PUCHAR>(&hashLength), sizeof(hashLength), &resultLength, 0) != 0) {
+        goto done;
+    }
+    object.resize(objectLength);
+    digest.resize(hashLength);
+    if (BCryptCreateHash(algorithm, &hash, object.data(), objectLength, nullptr, 0, 0) != 0 ||
+        BCryptHashData(hash, const_cast<PUCHAR>(data.data()), static_cast<ULONG>(data.size()), 0) != 0 ||
+        BCryptFinishHash(hash, digest.data(), hashLength, 0) != 0) {
+        goto done;
+    }
+    ok = true;
+done:
+    if (hash) BCryptDestroyHash(hash);
+    if (algorithm) BCryptCloseAlgorithmProvider(algorithm, 0);
+    return ok;
+}
+
+static std::string hexLower(const std::vector<uint8_t>& bytes) {
+    static constexpr char alphabet[] = "0123456789abcdef";
+    std::string out;
+    out.reserve(bytes.size() * 2);
+    for (uint8_t byte : bytes) {
+        out.push_back(alphabet[byte >> 4]);
+        out.push_back(alphabet[byte & 0x0f]);
+    }
+    return out;
 }
 
 // --- Checks ---
@@ -113,9 +159,25 @@ static bool checkSelfIntegrity(uint32_t expectedCrc) {
     return current == expectedCrc;
 }
 
+static bool checkSelfIntegritySha256(const char* expectedHex) {
+    if (!expectedHex || expectedHex[0] == '\0') return true;
+    wchar_t path[MAX_PATH]{};
+    if (!GetModuleFileNameW(nullptr, path, MAX_PATH)) return false;
+    std::vector<uint8_t> bytes, digest;
+    if (!readFile(path, bytes) || !sha256(bytes, digest)) return false;
+    return hexLower(digest) == toLower(expectedHex);
+}
+
 // --- Entry helper (embed a baseline CRC once you ship a build) ---
 #ifndef JAVELIN_EXPECTED_CRC32
 #define JAVELIN_EXPECTED_CRC32 0u  // Set this at build time (e.g., /DJAVELIN_EXPECTED_CRC32=0x12345678)
+#endif
+
+// Preferred integrity control. Supply the 64-character lowercase SHA-256 of the
+// released executable through the compiler, e.g. /DJAVELIN_EXPECTED_SHA256=\"...\".
+// Keep empty for development builds; this avoids a self-referential build hash.
+#ifndef JAVELIN_EXPECTED_SHA256
+#define JAVELIN_EXPECTED_SHA256 ""
 #endif
 
 int main() {
@@ -134,8 +196,13 @@ int main() {
     if (JAVELIN_EXPECTED_CRC32 != 0u) {
         if (!checkSelfIntegrity(JAVELIN_EXPECTED_CRC32)) {
             std::cerr << kTag << "Integrity check failed (CRC mismatch). Exiting.\n";
-            return 0xCRC; // custom code (note: non-standard, may be truncated)
+            return 3;
         }
+    }
+
+    if (!checkSelfIntegritySha256(JAVELIN_EXPECTED_SHA256)) {
+        std::cerr << kTag << "Integrity check failed (SHA-256 mismatch). Exiting.\n";
+        return 3;
     }
 
     std::cout << kTag << "All clear. Continue.\n";
